@@ -5,7 +5,12 @@
 \usepackage{booktabs}
 \usepackage{siunitx}
 \usepackage{cite}
+\usepackage[T1,OT1]{fontenc}
+\usepackage{listings}
 \usepackage[hidelinks]{hyperref}
+\lstset{language=Python, basicstyle=\fontencoding{T1}\selectfont\ttfamily\scriptsize, keywordstyle=\bfseries, commentstyle=\itshape, morekeywords={with,assert},
+  numbers=left, numberstyle=\tiny, numbersep=6pt, breaklines=true, showstringspaces=false, upquote=true,
+  columns=fixed, tabsize=4, literate={°}{{\textdegree}}1}
 \sisetup{detect-all}
 \graphicspath{{../figures/}}
 \makeatletter\newcommand{\tablerows}[1]{\@@input #1 }\makeatother
@@ -164,5 +169,15 @@ Most of the tools here come directly from this course: the normal distribution, 
 
 \bibliographystyle{IEEEtran}
 \bibliography{refs}
+
+\onecolumn
+\section*{Appendix: Code}
+The analysis code is listed below. The notebook in the GitHub repository is built from this script cell by cell and also shows all outputs. The second listing is the script that downloads the TUM VI data.
+
+\subsection*{A. Analysis script, imu\_noise\_analysis.py}
+\lstinputlisting{../code/imu_noise_analysis.py}
+
+\subsection*{B. Download script, download\_tumvi\_static.py}
+\lstinputlisting{../code/download_tumvi_static.py}
 
 \end{document}
