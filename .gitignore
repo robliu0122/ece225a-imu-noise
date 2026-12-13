@@ -1,0 +1,14 @@
+# raw data ~2.8GB, see README
+data/
+
+# latex build
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.out
+
+results/*_log.txt
+PROGRESS.md
+__pycache__/
+.ipynb_checkpoints/

@@ -1,0 +1,168 @@
+\documentclass[conference,10pt]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\sisetup{detect-all}
+\graphicspath{{../figures/}}
+\makeatletter\newcommand{\tablerows}[1]{\@@input #1 }\makeatother
+
+\begin{document}
+
+\title{Testing the Noise Assumptions of Inertial Navigation on 111 Hours of Static IMU Data}
+
+\author{\IEEEauthorblockN{Zhen Hao Liu}
+\IEEEauthorblockA{Department of Electrical and Computer Engineering\\
+University of California San Diego\\
+zhl233@ucsd.edu}
+\thanks{ECE 225A: Probability and Statistics for Data Science, Fall 2026.}}
+
+\maketitle
+
+\begin{abstract}
+Navigation filters usually treat inertial sensor noise as zero mean, Gaussian, white and stationary, with a slowly wandering bias. I tested these assumptions on 111 hours of static BMI160 data from the TUM VI benchmark. The accelerometer noise was close to Gaussian, but the gyroscope had heavy tails. Neither sensor was white, although the correlation lasted only a few samples, and the noise level was nearly constant. The real problem was the bias, which followed the chip temperature. A white noise model underestimated one-hour gyroscope drift by about eight times, and adding a random-walk bias fixed the one-hour case but not horizons between 20 and 200 seconds.
+\end{abstract}
+
+\section{Introduction}
+Phones, drones, cars and VR headsets all estimate their own motion by fusing an inertial measurement unit, or IMU, with cameras or GPS. The fusion is usually done with a Kalman filter \cite{kalman} or one of its relatives, such as the MSCKF \cite{msckf} or smoothers built on IMU preintegration \cite{forster}. To keep the math tractable, these methods write every gyroscope or accelerometer reading as the true value plus a bias plus noise. The noise is assumed to be zero mean, Gaussian, white and stationary, and the bias is allowed to wander slowly as a random walk. The whole model is then set by a few numbers that usually come from a datasheet or an Allan variance plot \cite{ieee952,elsheimy}.
+
+These assumptions are convenient, but they are rarely checked against the data that actually goes into the filter. In this project I treat each of the four assumptions as a hypothesis and test it on real data. Then I ask a practical question. If I fit the standard noise model, can it predict how fast a gyroscope-only attitude estimate drifts? Where the prediction fails, the earlier tests should explain why. I use a 111-hour recording from the TUM VI benchmark \cite{tumvi} in which the IMU never moves. Since the true motion is exactly zero, every change in the output is error, and the true drift of a dead-reckoning estimate is known exactly as well.
+
+\section{Data}
+\subsection{TUM VI static recording}
+The TUM VI benchmark \cite{tumvi} published a file called \texttt{dataset-calib-imu-static2}, recorded so that the authors could estimate IMU noise parameters. A Bosch BMI160 IMU sat still for 111.4 hours and logged 79{,}964{,}381 samples at 199.4~Hz. Every row holds a timestamp, three angular rates in rad/s, three specific forces in m/s$^2$ and the chip temperature. The data are raw, so the gyroscope shows a constant offset of up to 0.03~rad/s and the accelerometer reads a total of 10.6~m/s$^2$ instead of 9.81. Constant offsets do not matter here because every test removes them. The file matches its published MD5 sum, and the timestamps have no gaps.
+
+Two properties of the data matter later. First, the readings are quantized. One step is $2.66\times10^{-4}$~rad/s for the gyroscope and $1.20\times10^{-3}$~m/s$^2$ for the accelerometer, about one quarter and one fifteenth of the noise standard deviation. Second, the chip temperature was far from constant. It moved between 30.7 and 40.7~$^\circ$C during the recording.
+
+\subsection{Why not EuRoC}
+My first choice was the EuRoC drone dataset \cite{euroc}, which has motion-capture ground truth. In three sequences, V1\_02, V2\_01 and MH\_01, the longest stretches where the ground-truth speed stays below 0.02~m/s last only 3.4, 3.7 and 11.8~s. Inside them the noise is 3.5 to 16 times the dataset's own calibration value, probably because the rotors were already spinning. An Allan variance analysis needs hours of rest, not seconds. The EuRoC ground truth is also estimated with help from the same IMU, so residuals computed in flight would be partly circular.
+
+\section{Methods}
+\subsection{Noise model}
+For one channel, the filter model is $y_k = \omega_k + b_k + n_k$, where $y_k$ is the reading, $\omega_k$ the true rate, $b_k$ the bias and $n_k$ the noise. Here $\omega_k$ is zero, and the small constant part due to Earth rotation is simply absorbed into $b_k$. The usual assumptions are that $n_k$ is independent and identically distributed $N(0,\sigma^2)$ and that $b_k$ is either constant or a slow random walk. The white noise level is quoted as a density $N$, with $\sigma = N\sqrt{f_s}$ at sample rate $f_s$, and the random walk by its intensity $K$.
+
+\subsection{Segment tests of the four assumptions}
+With 80 million samples, any test on the full record rejects, and the $p$-value says nothing about how large the departure is. I therefore cut 1000 segments of 2000 samples, about 10~s each, spread evenly over the record. Ten seconds is long enough for the tests to have reasonable power, and short enough that the slow bias hardly moves inside one segment. The first 10 minutes play the role of an initial calibration. On every segment and channel I run four tests at level $\alpha = 0.05$:
+\begin{itemize}
+\item \emph{Zero mean:} a one-sample $t$ test of the segment mean against the calibration mean.
+\item \emph{Gaussian:} Shapiro-Wilk \cite{shapiro} on the de-meaned segment. Because the readings are quantized, I first add uniform dither of one quantization step, following the uniform model of quantization error \cite{widrow}. Without it the test would reject only because the values are discrete.
+\item \emph{White:} Ljung-Box with 20 lags \cite{ljungbox}.
+\item \emph{Stationary:} the Brown-Forsythe test \cite{brownforsythe} for equal variance between the segment and the calibration window.
+\end{itemize}
+If an assumption holds, its test rejects in about 5\% of segments and the number of rejections is binomial with $n = 1000$ and $p = 0.05$, so 95\% of the time the rate falls between 3.7\% and 6.4\%. I report each rejection rate with a Wilson interval \cite{wilson}. As a control, the same code runs on simulated noise that is Gaussian, white and quantized with the same step and standard deviation as the real channel. A second control has, in addition, the same lag-1 and lag-2 autocorrelation as the real channel, which I made by passing white noise through a three-tap moving-average filter. It shows how much the short correlation alone inflates the other three tests.
+
+\subsection{Shape of the distribution on the full record}
+To look at effect sizes, I removed the slow bias with a centered 1~s moving average and computed the skewness, the excess kurtosis and the number of samples beyond 4, 5 and 6 standard deviations. A Gaussian predicts $2\Phi(-k)\,n$ such samples beyond $k\sigma$, and I put a Poisson interval on the observed count.
+
+\subsection{Allan deviation}
+The Allan variance at averaging time $\tau$ is half the mean squared difference between neighbouring averages of length $\tau$ \cite{allan}:
+\begin{equation*}
+\sigma^2(\tau) = \tfrac{1}{2}\,E\big[(\bar y_{k+1}(\tau) - \bar y_k(\tau))^2\big].
+\end{equation*}
+I used the overlapping estimator on the whole record. On a log-log plot white noise gives slope $-1/2$ with $\sigma(\tau) = N/\sqrt{\tau}$, the flat bottom gives the bias instability $B = \sigma_{\min}/0.664$, and a random-walk bias gives slope $+1/2$ with $\sigma(\tau) = K\sqrt{\tau/3}$ \cite{ieee952,elsheimy}. I fit $N$ for $0.05 \le \tau \le 1$~s and $K$ with a $+1/2$ line between 1000 and 10000~s, where the curves rise. Curve fitting on the Allan plot is simple but can be biased when several noise terms overlap \cite{nikolic}, so I treat these numbers as estimates rather than exact values. The 95\% bands are chi-square intervals with $\lfloor n/m \rfloor - 1$ degrees of freedom, which is conservative for the overlapping estimator.
+
+\subsection{Gyroscope drift check}
+Each test window starts with $T_c = 60$~s in which the bias is estimated by the sample mean. I then integrate the bias-corrected rate for $T$ seconds. Since the sensor does not move, the integrated angle $\theta_T$ is pure error. This is the simplest case of the strapdown error growth described in \cite{woodman}. If the noise is white with density $N$ and the bias is constant,
+\begin{equation*}
+\operatorname{Var}(\theta_T) = N^2 T + N^2 T^2/T_c ,
+\end{equation*}
+where the second term comes from the noise in the bias estimate. If the bias is a random walk with intensity $K$, the two halves of the walk before and after the start add $K^2 T^2 (T + T_c)/3$. For $T$ from 1~s to 1~h I used every non-overlapping window that fits in the record, compared the RMS of $\theta_T$ with both predictions, and counted how often $|\theta_T|$ fell inside the predicted 95\% band $\pm 1.96\,\sigma_\theta$. A correct model should cover 95\% of the windows.
+
+All code is in a Jupyter notebook that uses NumPy, SciPy \cite{scipy} and statsmodels \cite{statsmodels}, available at \url{https://github.com/robliu0122/ece225a-imu-noise}.
+
+\section{Results}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig1_overview.pdf}
+\caption{Ten-minute averages over the whole recording, with the overall mean removed. The gyroscope and accelerometer biases move together with the chip temperature.}
+\label{fig:overview}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Segment tests and effect sizes. Mean, Gauss., White and Var. are the rejection rates in percent over 1000 segments of 10~s at level 0.05 for the four assumptions of Section III-B. If an assumption holds, the rate is about 5, and 95\% of the time it falls between 3.7 and 6.4. Kurt. is the excess kurtosis and $5\sigma$ is the count of samples beyond $5\sigma$ divided by the Gaussian expectation, both on the full record. The last two rows give the range over the six simulated control channels, white and correlated.}
+\label{tab:tests}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{lcccccc}
+\toprule
+Channel & Mean & Gauss. & White & Var. & Kurt. & $5\sigma$\\
+\midrule
+\tablerows{../results/table_tests.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The bias is not constant, and temperature explains most of it}
+Fig.~\ref{fig:overview} shows 10-minute averages of all six channels with the constant offset removed. The bias is far from constant. The gyroscope bias spans 155 to 369~$^\circ$/h depending on the axis, and the accelerometer bias spans 6 to 11~mg. Most of this follows the chip temperature, which rose twice, by 9.6~$^\circ$C before hour 23 and by 8.2~$^\circ$C before hour 94. Across the 10-minute blocks, the correlation between temperature and bias is $-0.97$ and $-0.98$ for gyroscope y and z, $+0.99$ for accelerometer x, and above 0.89 in absolute value for every channel except gyroscope x, where it is $-0.56$. For gyroscope y and z the slope is about $-36$~$^\circ$/h per $^\circ$C. Neighbouring blocks are not independent, so formal intervals on these correlations would be too narrow, but the effect is clear from the figure alone.
+
+The segment tests in Table~\ref{tab:tests} show the same thing at the 10~s scale. Against the bias measured in the first 10 minutes, the segment mean is significantly different in 91 to 100\% of segments. A bias calibrated once at start-up is wrong almost everywhere later in the record.
+
+\subsection{The accelerometer looks Gaussian, the gyroscope does not}
+For the accelerometer, Shapiro-Wilk rejects in 5.4 to 6.8\% of segments, about what a Gaussian gives. On the full record its excess kurtosis is within 0.01 of zero, and the number of samples beyond $5\sigma$ matches the Gaussian prediction. The gyroscope is different. It is rejected in 19 to 34\% of segments, its excess kurtosis is 0.15 to 0.24, and values beyond $5\sigma$ occur 7 to 11 times more often than a Gaussian predicts. In the Q-Q plot of Fig.~\ref{fig:qq}, the gyroscope quantiles follow the normal line up to about $3\sigma$ and then bend away from it. So the bulk of the distribution is Gaussian but the tails are not, and the tails are what matter for any detector that thresholds the gyroscope at a few standard deviations.
+
+Two controls rule out artifacts. Quantized white Gaussian noise run through the same code is rejected in 4 to 6\% of segments, so the dither handles the quantization. Gaussian noise with the same short correlation as the real data is also rejected in only 4 to 6\% of segments, so the correlation does not explain the gyroscope result. The accelerometer, which has nearly the same correlation and passes, makes the same point.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig2_qq.pdf}
+\caption{Normal Q-Q plot of the noise after removing a 1~s moving average, using all 80 million samples. The gyroscope has heavier tails than a Gaussian beyond about $3\sigma$.}
+\label{fig:qq}
+\end{figure}
+
+\subsection{The noise is not white, but the memory is very short}
+Ljung-Box rejects in every segment of every channel. The cause is a short correlation. Averaged over segments, the lag-1 autocorrelation is 0.22 for the gyroscope and 0.15 to 0.18 for the accelerometer, lag 2 is about $-0.10$, and by lag 5 it is below 0.02 in magnitude. This looks like the digital low-pass filter inside the sensor, and it lasts only about 15~ms. It still has one practical effect. If the noise density is computed from the sample standard deviation as $N = \sigma/\sqrt{f_s}$, which assumes white noise, the result is 6 to 18\% lower than the value from the Allan deviation, which accounts for the correlation.
+
+\subsection{The noise level is almost stationary}
+For the gyroscope, the variance test rejects in 6 to 7\% of segments, the same as the 4 to 7\% of the correlated control. The accelerometer rejects more often, in 9\% of segments for y, 23\% for z and 37\% for x. When I looked at 10-minute blocks, the standard deviation of accelerometer x changed by 7\% over the record and followed temperature with $r = 0.96$. So the noise level is not perfectly stationary, but its change is a few percent, tiny next to the change in the mean.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig3_allan.pdf}
+\caption{Overlapping Allan deviation with 95\% bands. Gray lines show the white noise and random walk levels published for this recording \cite{tumvi}.}
+\label{fig:allan}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Noise parameters from the Allan deviation. Units: $N$ in $10^{-5}$~rad/$\sqrt{\text{s}}$ for the gyroscope and $10^{-3}$~m/s$^{3/2}$ for the accelerometer; $B$ in $^\circ$/h and {\upshape\textmu}g; $\tau_B$ in s; $K$ in $10^{-6}$~rad/s$^{3/2}$ and $10^{-5}$~m/s$^{5/2}$.}
+\label{tab:allan}
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+Channel & $N$ & $B$ & $\tau_B$ & $K$\\
+\midrule
+\tablerows{../results/table_allan.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Allan deviation}
+Fig.~\ref{fig:allan} and Table~\ref{tab:allan} give the Allan results. Between 0.02 and 1~s every channel follows a slope close to $-1/2$, and the white noise densities agree with the values published by TUM VI to within 16\%. At the very shortest $\tau$ the curves fall below the $-1/2$ line, which is the short correlation from the previous subsection. The curves reach their floor between 33 and 250~s, which gives a bias instability of 6 to 12~$^\circ$/h for the gyroscope and 53 to 78~\textmu{}g for the accelerometer. After the floor, five of the six curves rise with a slope of 0.72 to 0.83. That is steeper than the $+1/2$ of a random walk and closer to the $+1$ of a steady ramp, which is how a temperature-driven bias appears on this plot. Fitting a $+1/2$ line anyway between 1000 and 10000~s gives a gyroscope $K$ of 2.0 to $2.5\times10^{-6}$, close to the published $2.2\times10^{-6}$, and an accelerometer $K$ of 6 to $14\times10^{-5}$ against the published $8.6\times10^{-5}$. Gyroscope x is the exception. Its curve stays nearly flat up to $10^4$~s, which fits its weaker link to temperature in Fig.~\ref{fig:overview}.
+
+\subsection{Does the model predict the drift?}
+Fig.~\ref{fig:drift} compares the measured RMS angle error with the two models. At $T = 1$~s both are close. The white noise model predicts 0.0047$^\circ$, the measurement is 0.0053$^\circ$, and the 95\% band covers 92\% of windows. As $T$ grows the white noise model falls behind. At 100~s it predicts 0.076$^\circ$ against a measured 0.23$^\circ$, and at one hour it predicts 2.2$^\circ$ against 16.9$^\circ$, almost eight times less. Its coverage falls to 27\%. Adding the random-walk term fixes the long end. At one hour it predicts 16.4$^\circ$ and covers 93\% of windows. Between about 20 and 200~s, however, it is still too optimistic by a factor of about 1.8, and its band covers only 74 to 79\% of windows. This is the range where the Allan deviation sits near its floor, the bias instability region, and neither model has a term for it.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig4_drift.pdf}
+\caption{Gyroscope drift at rest after a 60~s bias calibration, pooled over the three axes. Top: RMS angle error with 95\% intervals. Bottom: how often the error falls inside each model's 95\% band.}
+\label{fig:drift}
+\end{figure}
+
+\section{Discussion and Conclusion}
+The common answer that IMU noise is Gaussian white noise turned out to be about half right. For the accelerometer the Gaussian part holds well. For the gyroscope the middle of the distribution is Gaussian but the tails are 7 to 11 times too heavy at $5\sigma$, so a fault or motion detector that thresholds the gyroscope at $5\sigma$ would fire 7 to 11 times more often than designed. The white assumption fails on every test, but the memory lasts only a few samples. That is harmless for integration as long as $N$ comes from the Allan deviation and not from the sample standard deviation. The noise level is close to stationary. The assumption that really breaks is that the bias stays where the calibration left it.
+
+This also answers the drift question. Up to a few seconds the white noise model predicts the error well, so for a filter that receives a camera or GPS update every fraction of a second the standard model is fine. Beyond that, the bias decides the error, not the noise. The random-walk bias used in most visual-inertial filters \cite{msckf,forster} is right near one hour, but it misses the bias instability range from about 20~s to a few minutes, which is a realistic length for a GPS outage or a dark corridor. In that range the filter would report an uncertainty about half the true one. Two cheap fixes follow from the data. One is to add a first-order Gauss-Markov term to the bias model \cite{groves,elsheimy}. The other is to compensate temperature, since temperature alone explains about 95\% of the variance of the 10-minute bias of gyroscope y and z in this recording. I did not test either fix here.
+
+The study has clear limits. It covers one BMI160 at rest in one room, so effects that only appear during motion, such as scale factor errors or vibration, are not included, and the EuRoC check suggests vibration can raise the noise level several times. The temperature link rests on only two large heating events. The $t$ test and the variance test assume independent samples, and the correlated control shows this pushes their false rejection rate up to about 8\%, which is small next to the rates in Table~\ref{tab:tests}. A natural next step is to repeat the drift test during flight with EuRoC ground truth.
+
+Most of the tools here come directly from this course: the normal distribution, the uniform model of quantization error, binomial and chi-square intervals, and correlation. Together they gave a clear picture of which textbook assumptions a navigation filter can rely on.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
